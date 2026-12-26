@@ -1,0 +1,40 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:tomato_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  rabbitmq:
+    host: localhost
+    port: 5672
+    listener:
+      simple:
+        auto-startup: false
+app:
+  security:
+    jwt:
+      secret: dG9tYXRvLWxpdGUtdGVzdC1rZXktc2hvdWxkLWJlLWF0LWxlYXN0LTMyLWJ5dGVz
+      expiration: PT1H
+    rate-limit:
+      enabled: false
+    cors:
+      allowed-origins:
+  payment:
+    webhook:
+      secret: whsec_aiopen_r2_test
+      tolerance: PT5M
+  dispatch:
+    scheduler-enabled: false
+  tracking:
+    average-speed-meters-per-second: 5.0
+  evaluation:
+    enabled: false
