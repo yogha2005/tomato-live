@@ -1,33 +1,58 @@
-﻿# Architecture
+# Architecture
 
-## Runtime boundaries
+## Runtime
 
-The Spring Boot application is organized by domain: identity issues customer JWTs and encodes passwords with BCrypt; order owns the order state machine and idempotency; payment verifies signed webhooks; rider owns availability and location; dispatch owns durable jobs, offers, and the outbox; tracking exposes authenticated SSE; support builds evidence-grounded answers. PostgreSQL is the source of truth. Redis provides rider GEO lookup and latest-coordinate cache. RabbitMQ carries dispatch work. Flyway owns schema changes and Hibernate runs in validate mode.
+One Spring Boot deployable contains identity, orders, payments, rider location, dispatch, tracking and support modules. PostgreSQL is authoritative. Redis stores rider GEO points and latest coordinates. RabbitMQ carries dispatch messages. Flyway owns the schema.
 
-## Order lifecycle
+~~~mermaid
+flowchart LR
+  C[Customer and restaurant clients] --> API[Spring Boot API]
+  R[Rider app] --> API
+  API --> PG[(PostgreSQL)]
+  API --> Redis[(Redis GEO)]
+  PG --> Relay[Outbox relay]
+  Relay --> MQ[(RabbitMQ)]
+  MQ --> Worker[Dispatch consumer]
+  Worker --> Redis
+  Worker --> PG
+  API --> SSE[Authenticated SSE]
+  SSE --> C
+~~~
 
-Orders begin `PLACED`, move through `ACCEPTED`, `READY`, `PICKED_UP`, and `DELIVERED`, or become `CANCELLED` under role and state rules. Acceptance requires a successful payment. Only the restaurant owning the order advances it to accepted/ready; the assigned rider performs pickup/delivery. Rider assignment is stored separately from the order state, so accepting an offer leaves the order `READY`.
+## Data model
 
-## Idempotency and payments
+| Records | Purpose |
+| --- | --- |
+| app_users, rider_profiles | Roles, password hashes, rider capacity and heartbeat |
+| restaurant_locations, menu_items | Pickup coordinates and menu prices |
+| customer_orders, order_items | Order state, assigned rider and price snapshots |
+| order_idempotency_keys | Customer-scoped request keys and request hashes |
+| payments, payment_webhook_events | Payment state and replay detection |
+| dispatch_jobs, dispatch_outbox_events, rider_offers | Durable work, active reservation and offer history |
+| order_status_events | Status history and support evidence |
 
-`order_idempotency_keys` is unique by `(customer_id, idempotency_key)` and stores a normalized request hash and order reference. Repeating the same request returns the original order; changing a request with the same key is a conflict. Payment webhook event IDs are persisted uniquely with their body hash/result. HMAC verification covers the timestamp and exact raw body, with a bounded timestamp tolerance; valid duplicate events are acknowledged consistently and conflicting reuse is rejected.
+## Order and payment
 
-## RabbitMQ outbox
+Orders progress from PLACED to ACCEPTED, READY, PICKED_UP and DELIVERED. Cancellation follows role and state rules. Payment must succeed before acceptance. The webhook verifies the timestamp and exact raw body with HMAC-SHA256. Event IDs and body hashes prevent conflicting replays.
 
-The transaction that makes an eligible paid order `READY` also inserts a dispatch job and `ORDER_READY` outbox event. A scheduled relay publishes a durable message with correlated publisher confirms and mandatory routing. It marks the event published only after a positive confirm and no return. If it crashes after broker confirmation but before the DB update, it can publish again. The consumer is idempotent against the unique dispatch job and its locked state. Broker queue/exchange declarations are durable and failures route to a dead-letter queue.
+Order creation locks the customer row, checks the unique customer/key record and stores the order and idempotency record in one transaction. Prices are taken from the restaurant menu.
 
-## Rider selection and capacity
+## Dispatch
 
-Dispatch asks Redis GEO for nearby candidates, sorted by distance. PostgreSQL then filters candidate IDs for accepting status, recent heartbeat, and current active work. Redis is a candidate index, not the capacity authority. A rider row lock protects reservation creation and acceptance; capacity counts assigned active orders plus unexpired pending offers. Unique order/rider and attempt constraints prevent duplicate offers. This protects capacity across concurrent dispatch transactions within PostgreSQL.
+The READY transition commits a dispatch job and outbox event with the order. A scheduled relay publishes to RabbitMQ and waits for a publisher confirm. Duplicate delivery is safe because the job is checked under a database lock.
 
-## Offer expiration
+Redis GEO returns nearby riders in distance order. PostgreSQL filters stale heartbeats and capacity. Dispatch locks the order, job and rider profile before creating a pending offer. Capacity includes active assignments and unexpired reservations. Acceptance locks the same authoritative records and atomically converts the reservation to an assignment. A second acceptance cannot assign the same order.
 
-Each pending offer expires 30 seconds after creation. A scheduled poll locks the related order/job/offer, marks due offers expired, clears the active reservation, and resumes candidate search. Expiration is persisted, so it does not rely on a local timer surviving process restarts.
+Offers expire after 30 seconds. Acceptance checks the deadline while holding locks and rejects late requests. A scheduled poll expires offers and tries the next rider. Jobs with no currently available rider are retried after five seconds. Riders are considered offline after 60 seconds without a heartbeat.
 
-## Redis GEO and tracking
+## Tracking
 
-Rider location updates write the stable rider UUID member into the `tomato:riders:geo` set with longitude/latitude, cache latest coordinates, and persist heartbeat time in PostgreSQL. Online freshness comes from the heartbeat. Authenticated SSE subscribers receive an initial `tracking` snapshot and status, assignment, or rider-location events; terminal delivery/cancellation completes the stream. The registry is process-local, so cross-replica event delivery is not implemented. ETA is a Haversine straight-line estimate using a configured average speed.
+An authenticated SSE stream sends an initial snapshot and subsequent status, assignment and rider-location updates. ETA uses Haversine distance and a configured average speed. The subscription registry is process-local. Run one app replica until shared event fan-out is implemented.
 
-## AI support
+## Support
 
-Support composes order status, payment/status timestamps, rider coordinates, and ETA into a bounded evidence snapshot and reports threshold-based delay classification. The current responder is deterministic and rule-based. `SupportAnswerGenerator` is an extension seam; no provider credentials, remote model calls, or provider behavior are part of this deployment.
+Support retrieves an authorized order, payment and status history, and available rider coordinates. Delay classifications use persisted evidence and configurable thresholds. The optional model chooses a read-only function through the Responses API. The application renders the answer using the authorized snapshot. When the provider is disabled or fails, deterministic responses remain available.
+
+## Operational limits
+
+Dispatch searches around the restaurant pickup coordinates. For legacy restaurants without a stored location, it falls back to the order's delivery coordinates. ETA is a straight-line estimate. The H2 suite mocks external services, so live PostgreSQL, Redis, RabbitMQ and load testing remain necessary for deployment verification.

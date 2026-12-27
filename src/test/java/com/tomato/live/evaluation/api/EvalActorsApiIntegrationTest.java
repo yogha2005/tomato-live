@@ -6,6 +6,7 @@ import com.tomato.live.identity.domain.UserRole;
 import com.tomato.live.identity.persistence.UserRepository;
 import com.tomato.live.rider.application.RiderLocationService;
 import com.tomato.live.rider.persistence.RiderProfileRepository;
+import com.tomato.live.restaurant.persistence.MenuItemRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -39,6 +40,8 @@ class EvalActorsApiIntegrationTest {
     private UserRepository userRepository;
     @Autowired
     private RiderProfileRepository riderProfileRepository;
+    @Autowired
+    private MenuItemRepository menuItemRepository;
     @MockBean
     private RiderLocationService riderLocationService;
 
@@ -70,6 +73,8 @@ class EvalActorsApiIntegrationTest {
         assertEquals(before + 5, userRepository.count());
         assertEquals(ridersBefore + 2, riderProfileRepository.count());
         JsonNode responseBody = objectMapper.readTree(response);
+        var restaurantId = java.util.UUID.fromString(responseBody.get("restaurants").get(0).get("id").asText());
+        assertEquals(1, menuItemRepository.findAllByRestaurantIdAndAvailableTrueOrderByNameAsc(restaurantId).size());
         for (JsonNode actor : responseBody.get("riders")) {
             var profile = riderProfileRepository.findById(java.util.UUID.fromString(actor.get("id").asText()))
                     .orElseThrow();

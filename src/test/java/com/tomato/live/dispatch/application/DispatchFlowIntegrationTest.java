@@ -122,6 +122,19 @@ class DispatchFlowIntegrationTest {
     }
 
     @Test
+    void exhaustedSearchCanRetryWhenCapacityBecomesAvailable() {
+        CustomerOrder order = readyOrder();
+        when(riderAvailabilityService.findAllNearbyAvailableRiders(anyDouble(), anyDouble(), anyDouble()))
+                .thenReturn(List.of(), nearby(riderOne));
+        dispatchOrchestrator.onOrderReady(new OrderReadyEvent(UUID.randomUUID(), order.getId()));
+        assertEquals(DispatchJobStatus.EXHAUSTED, dispatchJobRepository.findById(order.getId()).orElseThrow().getStatus());
+        assertTrue(lifecycleService.retryExhausted(order.getId(),
+                "No nearby online rider with remaining capacity", Instant.now().plusSeconds(60)));
+        dispatchOrchestrator.dispatchNext(order.getId());
+        assertEquals(DispatchJobStatus.OFFERED, dispatchJobRepository.findById(order.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
     void riderCanListOwnOffersAndAcceptTheIntendedOffer() throws Exception {
         CustomerOrder order = readyOrder();
         when(riderAvailabilityService.findAllNearbyAvailableRiders(anyDouble(), anyDouble(), anyDouble()))

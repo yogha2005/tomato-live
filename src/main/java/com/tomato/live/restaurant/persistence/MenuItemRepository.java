@@ -10,4 +10,6 @@ import java.util.UUID;
 public interface MenuItemRepository extends JpaRepository<MenuItem, UUID> {
 
     List<MenuItem> findAllByRestaurantIdAndIdInAndAvailableTrue(UUID restaurantId, Collection<UUID> ids);
+
+    List<MenuItem> findAllByRestaurantIdAndAvailableTrueOrderByNameAsc(UUID restaurantId);
 }

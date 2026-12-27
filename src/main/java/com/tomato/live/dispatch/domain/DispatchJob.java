@@ -99,4 +99,8 @@ public class DispatchJob {
     public String getLastError() {
         return lastError;
     }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
 }

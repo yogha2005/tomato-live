@@ -12,6 +12,7 @@ import com.tomato.live.order.domain.OrderStatus;
 import com.tomato.live.order.persistence.OrderRepository;
 import com.tomato.live.rider.api.NearbyRiderResponse;
 import com.tomato.live.rider.application.RiderAvailabilityService;
+import com.tomato.live.restaurant.persistence.RestaurantLocationRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -24,6 +25,8 @@ import java.util.UUID;
 @Service
 public class DispatchOrchestrator {
 
+    private static final String NO_AVAILABLE_RIDER = "No nearby online rider with remaining capacity";
+
     private final DispatchJobRepository dispatchJobRepository;
     private final RiderOfferRepository riderOfferRepository;
     private final OrderRepository orderRepository;
@@ -32,6 +35,7 @@ public class DispatchOrchestrator {
     private final RiderOfferService riderOfferService;
     private final Clock clock;
     private final double searchRadiusMeters;
+    private final RestaurantLocationRepository restaurantLocations;
 
     public DispatchOrchestrator(
             DispatchJobRepository dispatchJobRepository,
@@ -40,6 +44,7 @@ public class DispatchOrchestrator {
             RiderAvailabilityService riderAvailabilityService,
             DispatchOrderLifecycleService lifecycleService,
             RiderOfferService riderOfferService,
+            RestaurantLocationRepository restaurantLocations,
             Clock clock,
             @Value("${app.dispatch.search-radius-meters:5000}") double searchRadiusMeters) {
         this.dispatchJobRepository = dispatchJobRepository;
@@ -48,6 +53,7 @@ public class DispatchOrchestrator {
         this.riderAvailabilityService = riderAvailabilityService;
         this.lifecycleService = lifecycleService;
         this.riderOfferService = riderOfferService;
+        this.restaurantLocations = restaurantLocations;
         this.clock = clock;
         if (!Double.isFinite(searchRadiusMeters) || searchRadiusMeters <= 0) {
             throw new IllegalArgumentException("Dispatch search radius must be positive");
@@ -96,13 +102,15 @@ public class DispatchOrchestrator {
             lifecycleService.cancelDispatch(orderId);
             return;
         }
-        if (order.getDeliveryLatitude() == null || order.getDeliveryLongitude() == null) {
+        var pickup = restaurantLocations.findById(order.getRestaurantId()).orElse(null);
+        if (pickup == null && (order.getDeliveryLatitude() == null || order.getDeliveryLongitude() == null)) {
             riderOfferService.markExhausted(orderId, "Order has no delivery coordinates for rider search");
             return;
         }
 
         List<NearbyRiderResponse> candidates = riderAvailabilityService.findAllNearbyAvailableRiders(
-                order.getDeliveryLatitude().doubleValue(), order.getDeliveryLongitude().doubleValue(),
+                (pickup == null ? order.getDeliveryLatitude() : pickup.getLatitude()).doubleValue(),
+                (pickup == null ? order.getDeliveryLongitude() : pickup.getLongitude()).doubleValue(),
                 searchRadiusMeters);
         Set<UUID> alreadyOffered = new HashSet<>(riderOfferRepository.findRiderIdsByOrderId(orderId));
         for (NearbyRiderResponse candidate : candidates) {
@@ -115,7 +123,7 @@ public class DispatchOrchestrator {
                 return;
             }
         }
-        riderOfferService.markExhausted(orderId, "No nearby online rider with remaining capacity");
+        riderOfferService.markExhausted(orderId, NO_AVAILABLE_RIDER);
     }
 
     public void reconcileSearchingJobs() {
@@ -133,5 +141,14 @@ public class DispatchOrchestrator {
             riderOfferService.expireOfferIfDue(offer.getId(), now);
         }
         reconcileSearchingJobs();
+        // A full or offline rider can become available later. Keep such orders eligible for retry.
+        var cutoff = now.minusSeconds(5);
+        for (DispatchJob job : dispatchJobRepository
+                .findTop100ByStatusAndLastErrorAndUpdatedAtBeforeOrderByUpdatedAtAsc(
+                        DispatchJobStatus.EXHAUSTED, NO_AVAILABLE_RIDER, cutoff)) {
+            if (lifecycleService.retryExhausted(job.getOrderId(), NO_AVAILABLE_RIDER, cutoff)) {
+                dispatchNext(job.getOrderId());
+            }
+        }
     }
 }

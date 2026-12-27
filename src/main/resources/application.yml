@@ -89,6 +89,10 @@ app:
   tracking:
     average-speed-meters-per-second: ${TRACKING_AVERAGE_SPEED_METERS_PER_SECOND:5.0}
   support:
+    ai:
+      enabled: ${SUPPORT_AI_ENABLED:false}
+      api-key: ${OPENAI_API_KEY:}
+      model: ${SUPPORT_AI_MODEL:gpt-4.1-mini}
     delay-thresholds:
       payment: ${SUPPORT_PAYMENT_DELAY_THRESHOLD:PT15M}
       preparation: ${SUPPORT_PREPARATION_DELAY_THRESHOLD:PT30M}

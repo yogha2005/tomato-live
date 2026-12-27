@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
 public interface DispatchJobRepository extends JpaRepository<DispatchJob, UUID> {
 
@@ -21,4 +22,7 @@ public interface DispatchJobRepository extends JpaRepository<DispatchJob, UUID> 
 
     List<DispatchJob> findTop100ByStatusAndActiveOfferIdIsNullOrderByUpdatedAtAsc(
             DispatchJobStatus status);
+
+    List<DispatchJob> findTop100ByStatusAndLastErrorAndUpdatedAtBeforeOrderByUpdatedAtAsc(
+            DispatchJobStatus status, String lastError, Instant before);
 }

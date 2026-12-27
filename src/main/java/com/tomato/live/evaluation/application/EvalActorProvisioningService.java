@@ -12,11 +12,16 @@ import com.tomato.live.rider.api.RiderLocationRequest;
 import com.tomato.live.rider.application.RiderLocationService;
 import com.tomato.live.rider.domain.RiderProfile;
 import com.tomato.live.rider.persistence.RiderProfileRepository;
+import com.tomato.live.restaurant.domain.MenuItem;
+import com.tomato.live.restaurant.persistence.MenuItemRepository;
+import com.tomato.live.restaurant.domain.RestaurantLocation;
+import com.tomato.live.restaurant.persistence.RestaurantLocationRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,17 +33,23 @@ public class EvalActorProvisioningService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final RiderLocationService riderLocationService;
+    private final MenuItemRepository menuItemRepository;
+    private final RestaurantLocationRepository restaurantLocations;
 
     public EvalActorProvisioningService(UserRepository userRepository,
                                         RiderProfileRepository riderProfileRepository,
                                         PasswordEncoder passwordEncoder,
                                         JwtService jwtService,
-                                        RiderLocationService riderLocationService) {
+                                        RiderLocationService riderLocationService,
+                                        MenuItemRepository menuItemRepository,
+                                        RestaurantLocationRepository restaurantLocations) {
         this.userRepository = userRepository;
         this.riderProfileRepository = riderProfileRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.riderLocationService = riderLocationService;
+        this.menuItemRepository = menuItemRepository;
+        this.restaurantLocations = restaurantLocations;
     }
 
     @Transactional
@@ -53,9 +64,16 @@ public class EvalActorProvisioningService {
             riders.add(EvalActorToken.rider(rider.getId(), issueToken(rider), profile.getCapacity()));
         }
 
-        List<EvalActorToken> restaurants = createActors(request.restaurants(), UserRole.RESTAURANT);
+        List<EvalActorToken> restaurants = new ArrayList<>(request.restaurants());
+        for (int index = 0; index < request.restaurants(); index++) {
+            AppUser restaurant = createUser(UserRole.RESTAURANT);
+            menuItemRepository.save(new MenuItem(restaurant.getId(), "Tomato pizza", new BigDecimal("199.00")));
+            restaurantLocations.save(new RestaurantLocation(restaurant.getId(),
+                    request.near().lat(), request.near().lng()));
+            restaurants.add(EvalActorToken.account(restaurant.getId(), issueToken(restaurant)));
+        }
         List<EvalActorToken> customers = createActors(request.customers(), UserRole.CUSTOMER);
-        return new EvalActorsResponse(List.copyOf(riders), restaurants, customers);
+        return new EvalActorsResponse(List.copyOf(riders), List.copyOf(restaurants), customers);
     }
 
     private List<EvalActorToken> createActors(int count, UserRole role) {

@@ -81,4 +81,16 @@ public class DispatchOrderLifecycleService {
             }
         });
     }
+
+    @Transactional
+    public boolean retryExhausted(UUID orderId, String reason, Instant cutoff) {
+        return dispatchJobRepository.findByOrderIdForUpdate(orderId)
+                .filter(job -> job.getStatus() == DispatchJobStatus.EXHAUSTED
+                        && reason.equals(job.getLastError())
+                        && job.getUpdatedAt().isBefore(cutoff))
+                .map(job -> {
+                    job.beginSearch();
+                    return true;
+                }).orElse(false);
+    }
 }
